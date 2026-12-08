@@ -1,34 +1,60 @@
 # П04. Деплой веб-сервера Nginx с помощью Ansible
 
-## Описание работы
-Практическая работа №4 по курсу DevOps:
-1. Отключено задание cron из прошлой работы П02 (`crontab -r`).
-2. Клонирована вторая виртуальная машина `ubuntu2` в VirtualBox с генерацией новых MAC-адресов.
-3. Настроены сетевые интерфейсы обеих ВМ:
-   * **VM1 (Control node, `ubuntu`)**: `192.168.56.15` (Host-Only), NAT для выхода в интернет и проброс `2222 -> 22`.
-   * **VM2 (Managed node, `ubuntu2`)**: `192.168.56.16` (Host-Only), NAT для выхода в интернет и проброс `2223 -> 22`, `8081 -> 80`.
-4. На VM2 настроен пользователь `runner` с правами `sudo` без запроса пароля (`NOPASSWD:ALL`), с VM1 скопирован SSH-ключ (`ed25519`).
-5. На VM1 установлен `ansible`, созданы `inventory.ini`, `playbook.yml` и `index.html`, выполнен тестовый и боевой прогон плейбука.
+Практическая работа №4 по курсу DevOps: подготовка двух виртуальных машин (`Control-node` и `Managed-node`), настройка пользователя `runner` с беспарольным `sudo` и SSH-доступом по ключу, написание и проверка Ansible playbook для установки Nginx и развёртывания `index.html`.
 
-## Структура репозитория
-* `README.md` — описание работы и отчёт со скриншотами.
-* `inventory.ini` — инвентарный файл с адресом управляемого узла (`192.168.56.16`).
-* `playbook.yml` — Ansible playbook для установки, запуска Nginx и копирования индексного файла.
-* `index.html` — статическая HTML-страница, разворачиваемая на целевой машине.
-* `screenshots/` — скриншоты выполнения плейбука и проверки веб-сервера.
+## Подготовка ВМ и сети
 
----
+Работа выполняется на двух виртуальных машинах VirtualBox под управлением Ubuntu 24.04:
+- **VM1 (`ubuntu`, Control-node)** — управляющий узел с установленным Ansible (`192.168.56.15`). Задание `cron` из прошлой работы отключено (`crontab -l` подтверждает отсутствие активных задач).
+- **VM2 (`ubuntu2`, Managed-node)** — клон первой ВМ со сгенерированными новыми MAC-адресами (`192.168.56.16`).
 
-## Ход выполнения работы и результаты
+Проверка отсутствия заданий cron, сетевых интерфейсов на VM1 и доступности VM2 по ICMP:
 
-### 1. Проверка SSH-доступа и запуск Ansible playbook
-Проверено подключение без пароля к пользователю `runner@192.168.56.16` с правом `sudo`, затем выполнен боевой прогон `ansible-playbook ./playbook.yml -i ./inventory.ini`:
+![Отключение cron, интерфейсы VM1 и ping до VM2](screenshots/01_cron_and_network.png)
 
-![Выполнение Ansible playbook](screenshots/01_ansible_deploy_nginx.png)
+На целевом узле `ubuntu2` создан пользователь `runner` (состоит в группе `sudo` и добавлен в `sudoers` с флагом `NOPASSWD: ALL`), а с VM1 скопирован SSH-ключ. Проверка подключения по SSH и прав `sudo` без ввода пароля:
 
----
+![Проверка SSH-подключения и прав sudo для runner на VM2](screenshots/02_runner_ssh_and_sudo.png)
 
-### 2. Проверка идемпотентности и работы веб-сервера
-Выполнен повторный прогон с флагами `--check --diff` и проверка ответа веб-сервера Nginx на целевой ВМ (`192.168.56.16`) с контрольного узла и с хостовой машины:
+## Конфигурация инвентаря, плейбука и индексного файла
 
-![Проверка идемпотентности и curl](screenshots/02_check_and_curl.png)
+В репозитории подготовлены:
+- [inventory.ini](inventory.ini) — адрес целевого хоста `192.168.56.16` в группе `[webservers]`.
+- [playbook.yml](playbook.yml) — сценарий `Deploy nginx` (подключение от имени `runner` с повышением привилегий `become: true`): установка/обновление пакета `nginx`, включение и запуск службы `nginx`, копирование локального `index.html` в `/var/www/html/index.nginx-debian.html`.
+- [index.html](index.html) — статическая страница с заголовком `Hello from Ansible playbook!`.
+
+Содержимое `playbook.yml` и `index.html`:
+
+![Файлы playbook.yml и index.html](screenshots/03_ansible_version_and_files.png)
+
+## Тестовый и боевой запуск плейбука
+
+Сначала выполнен тестовый прогон (dry-run) с выводом изменений (`--check --diff`), чтобы убедиться в корректности подключения к `192.168.56.16` и увидеть планируемый diff индексного файла:
+
+```bash
+ansible-playbook ./playbook.yml -i ./inventory.ini --check --diff
+```
+
+![Тестовый прогон playbook с --check --diff](screenshots/04_playbook_check_diff.png)
+
+Затем выполнен боевой прогон плейбука (`changed=1` на задаче `Copy index`):
+
+```bash
+ansible-playbook ./playbook.yml -i ./inventory.ini
+```
+
+![Боевой запуск playbook на VM2](screenshots/05_playbook_deploy_run.png)
+
+Повторный запуск подтверждает идемпотентность сценария (`changed=0`), а проверка на VM2 показывает активный сервис `nginx` и развёрнутый файл `/var/www/html/index.nginx-debian.html`:
+
+![Проверка идемпотентности и статуса nginx на VM2](screenshots/06_idempotency_and_nginx_service.png)
+
+## Проверка работы веб-сервера
+
+Проверка HTTP-ответа с управляющей машины VM1 через `curl -i http://192.168.56.16`:
+
+![Проверка ответа Nginx через curl](screenshots/07_curl_check_from_vm1.png)
+
+Проверка открытой страницы `http://192.168.56.16/` в браузере:
+
+![Страница Hello from Ansible playbook! в браузере](screenshots/08_browser_check_vm2.png)
